@@ -347,7 +347,7 @@ TEST(Exhaustive, NonZeroLengths) {
 
 // A single zero in every position.
 TEST(Exhaustive, SingleZeroPositions) {
-  for (auto_t size = std::size_t{1}; size <= 520U; ++size) {
+  for (auto size = std::size_t{1}; size <= 520U; ++size) {
     for (auto pos = std::size_t{0}; pos < size; ++pos) {
       bytes src(size, std::byte{7});
       src[pos] = zero;
