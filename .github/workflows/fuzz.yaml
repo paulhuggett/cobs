@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: Copyright © 2026 Paul Bowen-Huggett
+# SPDX-License-Identifier: MIT
+
+name: Fuzz
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 4 * * 1'  # A longer run every Monday
+  workflow_dispatch:
+    inputs:
+      fuzz_for:
+        description: How long to spend on each fuzz test (for example, 30s or 5m)
+        default: 1m
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run for the previous one
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      # FuzzTest's fuzzing mode needs Clang
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++        \
+            -DCOBS_FUZZTEST=ON -DFUZZTEST_FUZZING_MODE=ON
+      - name: Build
+        run: cmake --build build --target cobs-test
+      - name: Run the unit and exhaustive tests
+        # --fuzz_for skips these. Here they run with the address sanitizer.
+        run: build/cobs-test --gtest_filter='-Fuzz.*'
+      - name: Fuzz
+        env:
+          # The time for each fuzz test, not the total
+          FUZZ_FOR: ${{ inputs.fuzz_for || (github.event_name == 'schedule' && '5m' || '10s') }}
+          FUZZTEST_REPRODUCERS_OUT_DIR: ${{ github.workspace }}/reproducers
+        run: |
+          mkdir -p "$FUZZTEST_REPRODUCERS_OUT_DIR"
+          build/cobs-test --fuzz_for="$FUZZ_FOR"
+      - name: Upload the inputs that failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reproducers
+          path: reproducers
+          if-no-files-found: ignore

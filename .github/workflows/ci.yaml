@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: Copyright © 2026 Paul Bowen-Huggett
+# SPDX-License-Identifier: MIT
+
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request replaces the run for the previous one
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, ${{ matrix.cxx }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # CMake 4.3 or later is needed, so ubuntu-24.04 is too old
+        include:
+          - os: ubuntu-26.04
+            cxx: g++
+          - os: ubuntu-26.04
+            cxx: clang++
+          - os: macos-26
+            cxx: clang++
+    steps:
+      - uses: actions/checkout@v7
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
