@@ -117,25 +117,25 @@ class Example : public testing::TestWithParam<example> {};
 
 TEST_P(Example, Encode) {
   auto const& [name, plain, encoded] = GetParam();
-  auto const actual = encode(plain, cobs::required_size(plain));
-  EXPECT_EQ(actual.output, encoded);
-  EXPECT_EQ(actual.consumed, std::ssize(plain));
+  auto const [output, consumed] = encode(plain, cobs::required_size(plain));
+  EXPECT_EQ(output, encoded);
+  EXPECT_EQ(consumed, std::ssize(plain));
 }
 
 TEST_P(Example, DecodeWithoutDelimiter) {
   auto const& [name, plain, encoded] = GetParam();
-  auto const actual = decode(encoded, plain.size());
-  EXPECT_EQ(actual.status, no_delimiter);
-  EXPECT_EQ(actual.output, plain);
-  EXPECT_EQ(actual.consumed, std::ssize(encoded));
+  auto const [status, output, consumed] = decode(encoded, plain.size());
+  EXPECT_EQ(status, no_delimiter);
+  EXPECT_EQ(output, plain);
+  EXPECT_EQ(consumed, std::ssize(encoded));
 }
 
 TEST_P(Example, DecodeWithDelimiter) {
   auto const& [name, plain, encoded] = GetParam();
-  auto const actual = decode(concat(encoded, bytes{0x00_b}), plain.size());
-  EXPECT_EQ(actual.status, complete);
-  EXPECT_EQ(actual.output, plain);
-  EXPECT_EQ(actual.consumed, std::ssize(encoded) + 1);
+  auto const [status, output, consumed] = decode(concat(encoded, bytes{0x00_b}), plain.size());
+  EXPECT_EQ(status, complete);
+  EXPECT_EQ(output, plain);
+  EXPECT_EQ(consumed, std::ssize(encoded) + 1);
 }
 
 INSTANTIATE_TEST_SUITE_P(
