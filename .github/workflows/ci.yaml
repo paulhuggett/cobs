@@ -25,10 +25,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # CMake 4.3 or later is needed, so ubuntu-24.04 is too old
         include:
-          - os: ubuntu-26.04
-            cxx: g++
+          - os: ubuntu-24.04
+            cxx: g++-13
           - os: ubuntu-26.04
             cxx: clang++
           - os: macos-26

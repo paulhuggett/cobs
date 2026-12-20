@@ -62,9 +62,9 @@ consteval std::byte operator""_b(unsigned long long arg) {
 /// \param to  One past the last value.
 /// \returns The sequence of values.
 bytes iota(unsigned const from, unsigned const to) {
-  return std::views::iota(from, to) |
-         std::views::transform([](unsigned const v) { return static_cast<std::byte>(v % 256U); }) |
-         std::ranges::to<std::vector>();
+  auto const values = std::views::iota(from, to) |
+                      std::views::transform([](unsigned const v) { return static_cast<std::byte>(v % 256U); });
+  return bytes(values.begin(), values.end());
 }
 
 /// \brief Joins sequences of bytes.

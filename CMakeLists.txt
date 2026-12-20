@@ -1,16 +1,23 @@
 # SPDX-FileCopyrightText: Copyright © 2026 Paul Bowen-Huggett
 # SPDX-License-Identifier: MIT
 
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.21)
 
-project(cobs VERSION 1.0 SPDX_LICENSE MIT LANGUAGES CXX)
+project(cobs VERSION 1.0 LANGUAGES CXX)
+
+add_library(cobs INTERFACE)
+target_sources(cobs INTERFACE cobs.hpp)
+target_include_directories(cobs INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_features(cobs INTERFACE cxx_std_20)
+
+# The rest is for the tests, which a project that uses cobs doesn't need
+if(NOT PROJECT_IS_TOP_LEVEL)
+  return()
+endif()
 
 # FuzzTest needs Clang, or GCC for unit test mode only. To fuzz, rather than run each fuzz test briefly as a unit test,
 # also set FUZZTEST_FUZZING_MODE.
 option(COBS_FUZZTEST "Add the fuzz tests, which use FuzzTest, to cobs-test" OFF)
-
-add_library(cobs INTERFACE)
-target_sources(cobs INTERFACE cobs.hpp)
 
 include(FetchContent)
 FetchContent_Declare(
