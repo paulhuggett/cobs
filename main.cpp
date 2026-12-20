@@ -1,3 +1,6 @@
+/// \file main.cpp
+/// \brief Unit tests for the COBS codec.
+
 // DUT
 #include "cobs.hpp"
 
@@ -19,7 +22,10 @@
 
 namespace cobs {
 
-// Found by Google Test to show a status by name when a check fails.
+/// \brief Writes the name of a status. Found by Google Test to describe a failure.
+///
+/// \param status  The status to be written.
+/// \param os  The stream to which the name is written.
 void PrintTo(decode_status const status, std::ostream* const os) {
   switch (status) {
   case decode_status::complete: *os << "complete"; return;
@@ -35,9 +41,14 @@ void PrintTo(decode_status const status, std::ostream* const os) {
 
 namespace {
 
+/// \brief A sequence of bytes.
 using bytes = std::vector<std::byte>;
 using enum cobs::decode_status;
 
+/// \brief A std::byte literal. Fails to compile if the value is out of range.
+///
+/// \param arg  The value of the literal.
+/// \returns The value as a std::byte.
 consteval std::byte operator""_b(unsigned long long arg) {
   if (arg > 0xFFU) {
     throw "byte literal out of range";  // Fails to compile
@@ -45,57 +56,82 @@ consteval std::byte operator""_b(unsigned long long arg) {
   return static_cast<std::byte>(arg);
 }
 
-// Returns the values in the range [from, to), each modulo 256.
+/// \brief Returns the values in the range [from, to), each modulo 256.
+///
+/// \param from  The first value.
+/// \param to  One past the last value.
+/// \returns The sequence of values.
 bytes iota(unsigned const from, unsigned const to) {
   return std::views::iota(from, to) |
          std::views::transform([](unsigned const v) { return static_cast<std::byte>(v % 256U); }) |
          std::ranges::to<std::vector>();
 }
 
+/// \brief Joins sequences of bytes.
+///
+/// \tparam Parts  The type of each sequence: always bytes.
+/// \param parts  The sequences to be joined.
+/// \returns The contents of each of \p parts in order.
 template <std::same_as<bytes>... Parts> bytes concat(Parts const&... parts) {
   bytes result;
   (result.insert(std::end(result), std::begin(parts), std::end(parts)), ...);
   return result;
 }
 
-// An output of exactly 'capacity' bytes, followed by guard bytes.
+/// \brief An output of fixed capacity, followed by guard bytes that detect an overrun.
 class guarded_output {
 public:
+  /// \param capacity  The size of the output in bytes.
+  /// \param guard_size  The number of guard bytes.
   guarded_output(std::size_t const capacity, std::size_t const guard_size)
       : capacity_{capacity}, buffer_(capacity + guard_size, guard) {}
 
+  /// \returns The output, excluding the guard bytes.
   std::span<std::byte> span() { return std::span{buffer_}.first(capacity_); }
-  // Returns the output up to 'end'. Checks that nothing was written beyond the capacity.
+  /// \brief Returns the data written. Checks that nothing was written beyond the capacity.
+  ///
+  /// \param end  The end of the data written.
+  /// \returns The output up to \p end.
   bytes written(std::span<std::byte>::iterator const end) {
     EXPECT_THAT(std::span{buffer_}.subspan(capacity_), testing::Each(guard)) << "wrote beyond the end of the output";
     return {std::begin(span()), end};
   }
 
 private:
-  static constexpr auto guard = std::byte{0xA5};
-  std::size_t capacity_;
-  bytes buffer_;
+  static constexpr auto guard = std::byte{0xA5};  ///< The value of each guard byte
+  std::size_t capacity_;                          ///< The size of the output in bytes
+  bytes buffer_;                                  ///< The output followed by the guard bytes
 };
 
+/// \brief The result of encode().
 struct encoded {
-  bytes output;
-  std::ptrdiff_t consumed;  // The number of input bytes consumed
+  bytes output;             ///< The data written
+  std::ptrdiff_t consumed;  ///< The number of input bytes consumed
 };
 
-// Encodes src into an output of exactly 'capacity' bytes.
+/// \brief Encodes into an output of exactly \p capacity bytes.
+///
+/// \param src  The data to be encoded.
+/// \param capacity  The size of the output in bytes.
+/// \returns The encoded data and the amount of input consumed.
 encoded encode(bytes const& src, std::size_t const capacity) {
   guarded_output out{capacity, cobs::required_size(src)};
   auto const [ein, eout] = cobs::encode(src, out.span());
   return {.output = out.written(eout), .consumed = std::distance(std::begin(src), ein)};
 }
 
+/// \brief The result of decode().
 struct decoded {
-  cobs::decode_status status;
-  bytes output;
-  std::ptrdiff_t consumed;  // The number of input bytes consumed
+  cobs::decode_status status;  ///< The outcome
+  bytes output;                ///< The data written
+  std::ptrdiff_t consumed;     ///< The number of input bytes consumed
 };
 
-// Decodes src into an output of exactly 'capacity' bytes.
+/// \brief Decodes into an output of exactly \p capacity bytes.
+///
+/// \param src  The frame to be decoded.
+/// \param capacity  The size of the output in bytes.
+/// \returns The status, the decoded data, and the amount of input consumed.
 decoded decode(bytes const& src, std::size_t const capacity) {
   guarded_output out{capacity, src.size()};
   auto const [din, dout, status] = cobs::decode(src, out.span());
@@ -104,15 +140,20 @@ decoded decode(bytes const& src, std::size_t const capacity) {
 
 // ---- Data and its encoded form: each is tested in both directions ----
 
+/// \brief Data and its encoded form.
 struct example {
-  char const* name;
-  bytes plain;
-  bytes encoded;
+  char const* name;  ///< The name of the example
+  bytes plain;       ///< The data
+  bytes encoded;     ///< The data's encoded form, without a delimiter
 
-  // Used for the test's name and to describe a failure
+  /// \brief Writes the example's name. Used for the test's name and to describe a failure.
+  ///
+  /// \param e  The example.
+  /// \param os  The stream to which the name is written.
   friend void PrintTo(example const& e, std::ostream* const os) { *os << e.name; }
 };
 
+/// \brief Tests that are run for each example.
 class Example : public testing::TestWithParam<example> {};
 
 TEST_P(Example, Encode) {
@@ -211,6 +252,9 @@ TEST(Encode, SinglePassInputAndForwardOnlyOutput) {
   EXPECT_THAT(out, testing::ElementsAre(0x03_b, 0x61_b, 0x62_b));
 }
 
+/// \brief True if encode() accepts the same iterator for its input and output.
+///
+/// \tparam T  The iterator type.
 template <typename T>
 concept encodable_to_itself = requires(T p) { cobs::encode(p, p, p, p); };
 

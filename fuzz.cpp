@@ -1,11 +1,14 @@
-// Fuzz tests for the COBS codec.
-//
-// These are part of cobs-test if the COBS_FUZZTEST CMake option is on. Each FUZZ_TEST normally runs for about a second.
-// To fuzz one for longer, also turn on FUZZTEST_FUZZING_MODE and use, for example:
-//   cobs-test --fuzz=Fuzz.RoundTrip --fuzz_for=60s
-//
-// Each buffer is a heap allocation of exactly the right size so that the address sanitizer, which is enabled by
-// FUZZTEST_FUZZING_MODE, can detect an overrun of a single byte.
+/// \file fuzz.cpp
+/// \brief Fuzz tests for the COBS codec.
+///
+/// These are part of cobs-test if the COBS_FUZZTEST CMake option is on. Each FUZZ_TEST normally runs for about a
+/// second. To fuzz one for longer, also turn on FUZZTEST_FUZZING_MODE and use, for example:
+/// \code{.sh}
+/// cobs-test --fuzz=Fuzz.RoundTrip --fuzz_for=60s
+/// \endcode
+///
+/// Each buffer is a heap allocation of exactly the right size so that the address sanitizer, which is enabled by
+/// FUZZTEST_FUZZING_MODE, can detect an overrun of a single byte.
 
 #include <gtest/gtest.h>
 
@@ -30,19 +33,26 @@ void PrintTo(decode_status status, std::ostream* os);  // Defined in main.cpp
 
 namespace {
 
+/// \brief A sequence of bytes.
 using bytes = std::vector<std::byte>;
 using enum cobs::decode_status;
 
+/// \brief The frame delimiter.
 constexpr auto zero = std::byte{0};
 
 // ---- Helpers ----
 
+/// \brief The result of encode().
 struct encoded {
-  bytes output;
-  std::size_t consumed;  // The number of input bytes consumed
+  bytes output;          ///< The data written
+  std::size_t consumed;  ///< The number of input bytes consumed
 };
 
-// Encodes src into an output of exactly 'capacity' bytes.
+/// \brief Encodes into an output of exactly \p capacity bytes.
+///
+/// \param src  The data to be encoded.
+/// \param capacity  The size of the output in bytes.
+/// \returns The encoded data and the amount of input consumed.
 encoded encode(bytes const& src, std::size_t const capacity) {
   bytes const in{src};  // Has no spare capacity
   bytes out(capacity);
@@ -50,18 +60,26 @@ encoded encode(bytes const& src, std::size_t const capacity) {
   return {.output = {std::begin(out), eout}, .consumed = static_cast<std::size_t>(ein - std::begin(in))};
 }
 
-// Returns the whole of src encoded, without a delimiter.
+/// \brief Encodes the whole of \p src.
+///
+/// \param src  The data to be encoded.
+/// \returns The encoded data, without a delimiter.
 bytes encode(bytes const& src) {
   return encode(src, cobs::required_size(src)).output;
 }
 
+/// \brief The result of decode().
 struct decoded {
-  cobs::decode_status status;
-  bytes output;
-  std::size_t consumed;  // The number of input bytes consumed
+  cobs::decode_status status;  ///< The outcome
+  bytes output;                ///< The data written
+  std::size_t consumed;        ///< The number of input bytes consumed
 };
 
-// Decodes src into an output of exactly 'capacity' bytes.
+/// \brief Decodes into an output of exactly \p capacity bytes.
+///
+/// \param src  The frame to be decoded.
+/// \param capacity  The size of the output in bytes.
+/// \returns The status, the decoded data, and the amount of input consumed.
 decoded decode(bytes const& src, std::size_t const capacity) {
   bytes const in{src};  // Has no spare capacity
   bytes out(capacity);
@@ -70,13 +88,20 @@ decoded decode(bytes const& src, std::size_t const capacity) {
       .status = status, .output = {std::begin(out), dout}, .consumed = static_cast<std::size_t>(din - std::begin(in))};
 }
 
-// Returns the first 'size' bytes of src, or all of it if there are fewer.
+/// \brief Returns the start of a sequence.
+///
+/// \param src  The sequence.
+/// \param size  The number of bytes wanted.
+/// \returns The first \p size bytes of \p src, or all of it if there are fewer.
 bytes prefix(bytes const& src, std::size_t const size) {
   return src | std::views::take(size) | std::ranges::to<std::vector>();
 }
 
 // ---- Properties ----
 
+/// \brief Encoding then decoding gives the original data.
+///
+/// \param src  The data to be tested.
 void RoundTrip(bytes const& src) {
   auto const enc = encode(src, cobs::required_size(src));
   EXPECT_EQ(enc.consumed, src.size());
@@ -89,6 +114,9 @@ void RoundTrip(bytes const& src) {
   EXPECT_EQ(dec.consumed, enc.output.size());
 }
 
+/// \brief Encoding then decoding a delimited frame gives the original data.
+///
+/// \param src  The data to be tested.
 void RoundTripWithDelimiter(bytes const& src) {
   auto frame = encode(src);
   frame.push_back(zero);
@@ -98,6 +126,9 @@ void RoundTripWithDelimiter(bytes const& src) {
   EXPECT_EQ(dec.consumed, frame.size());
 }
 
+/// \brief An output of exactly the encoded size is large enough.
+///
+/// \param src  The data to be tested.
 void EncodeToExactSize(bytes const& src) {
   auto const expected = encode(src);
   auto const enc = encode(src, expected.size());
@@ -105,13 +136,19 @@ void EncodeToExactSize(bytes const& src) {
   EXPECT_EQ(enc.consumed, src.size());
 }
 
+/// \brief Encoding to an empty output does nothing.
+///
+/// \param src  The data to be tested.
 void EncodeToNoSpace(bytes const& src) {
   auto const enc = encode(src, 0);
   EXPECT_EQ(enc.output, bytes{});
   EXPECT_EQ(enc.consumed, 0U);
 }
 
-// Encoding to an output that is too small gives the encoding of a prefix. 'missing' selects how much too small.
+/// \brief Encoding to an output that is too small gives the encoding of a prefix.
+///
+/// \param src  The data to be tested.
+/// \param missing  Selects how much too small the output is.
 void EncodeToShortOutput(bytes const& src, std::size_t const missing) {
   auto const full_size = encode(src).size();
   auto const capacity = full_size - missing % full_size;  // In the range [1, full_size]
@@ -124,7 +161,10 @@ void EncodeToShortOutput(bytes const& src, std::size_t const missing) {
   EXPECT_EQ(dec.output, prefix(src, enc.consumed));
 }
 
-// Decoding to an output that is too small gives a prefix of the data. 'src' must not be empty.
+/// \brief Decoding to an output that is too small gives a prefix of the data.
+///
+/// \param src  The data to be tested. Must not be empty.
+/// \param missing  Selects how much too small the output is.
 void DecodeToShortOutput(bytes const& src, std::size_t const missing) {
   auto const frame = encode(src);
   auto const capacity = src.size() - 1 - missing % src.size();  // In the range [0, src.size())
@@ -134,7 +174,10 @@ void DecodeToShortOutput(bytes const& src, std::size_t const missing) {
   EXPECT_LT(dec.consumed, frame.size());
 }
 
-// Decoding a frame that was cut short gives a prefix and is never 'complete'.
+/// \brief Decoding a frame that was cut short gives a prefix and is never 'complete'.
+///
+/// \param src  The data to be tested.
+/// \param missing  Selects how much of the frame is cut.
 void DecodeCutFrame(bytes const& src, std::size_t const missing) {
   auto const frame = encode(src);
   auto const cut = prefix(frame, frame.size() - 1 - missing % frame.size());
@@ -144,6 +187,9 @@ void DecodeCutFrame(bytes const& src, std::size_t const missing) {
   EXPECT_EQ(dec.consumed, cut.size());
 }
 
+/// \brief A frame can be decoded into its own buffer.
+///
+/// \param src  The data to be tested.
 void DecodeInPlace(bytes const& src) {
   auto buffer = encode(src);
   auto const dec = cobs::decode(buffer, buffer);
@@ -151,7 +197,9 @@ void DecodeInPlace(bytes const& src) {
   EXPECT_EQ(bytes(std::begin(buffer), dec.out), src);
 }
 
-// Uses the weakest iterators that are allowed.
+/// \brief The codec works with the weakest iterators that are allowed.
+///
+/// \param src  The data to be tested.
 void WeakIterators(bytes const& src) {
   auto const expected = encode(src);
   std::istringstream stream{src | std::views::transform([](std::byte const b) { return static_cast<char>(b); }) |
@@ -173,12 +221,19 @@ void WeakIterators(bytes const& src) {
 
 // ---- Streams of delimited frames ----
 
+/// \brief Appends a frame and its delimiter to a stream.
+///
+/// \param stream  The stream to be extended.
+/// \param encoded  The encoded frame, without a delimiter.
 void append_frame(bytes& stream, bytes const& encoded) {
   stream.append_range(encoded);
   stream.push_back(zero);
 }
 
-// Decodes every frame in the stream.
+/// \brief Decodes every frame in a stream.
+///
+/// \param stream  A sequence of delimited frames.
+/// \returns The result of decoding each frame.
 std::vector<decoded> decode_stream(bytes const& stream) {
   std::vector<decoded> results;
   for (auto rest = stream; !rest.empty();) {
@@ -193,6 +248,9 @@ std::vector<decoded> decode_stream(bytes const& stream) {
   return results;
 }
 
+/// \brief Every frame in a stream can be decoded.
+///
+/// \param frames  The data for each frame.
 void Stream(std::vector<bytes> const& frames) {
   bytes stream;
   for (auto const& frame : frames) {
@@ -206,8 +264,19 @@ void Stream(std::vector<bytes> const& frames) {
   }
 }
 
-enum class damage { replace, remove, insert };
+/// \brief A way to damage a frame.
+enum class damage {
+  replace,  ///< Replace a byte
+  remove,   ///< Remove a byte
+  insert    ///< Insert a byte
+};
 
+/// \brief Damages a frame.
+///
+/// \param kind  The type of damage.
+/// \param frame  The frame to be damaged. Must not be empty.
+/// \param position  Selects the byte to be damaged.
+/// \param value  The byte to be written. Not used by damage::remove.
 void apply(damage const kind, bytes& frame, std::size_t const position, std::byte const value) {
   auto const pos = std::begin(frame) + static_cast<std::ptrdiff_t>(position % frame.size());
   switch (kind) {
@@ -217,7 +286,14 @@ void apply(damage const kind, bytes& frame, std::size_t const position, std::byt
   }
 }
 
-// One byte of one frame is damaged, but not its delimiter. All of the other frames must survive.
+/// \brief Damage to one byte of a frame, other than its delimiter, does not affect the other frames.
+///
+/// \param before  The data for each frame before the damaged one.
+/// \param damaged  The data for the damaged frame.
+/// \param after  The data for each frame after the damaged one.
+/// \param kind  The type of damage.
+/// \param position  Selects the byte to be damaged.
+/// \param value  The byte to be written. Not used by damage::remove.
 void DamagedStream(std::vector<bytes> const& before, bytes const& damaged, std::vector<bytes> const& after,
                    damage const kind, std::size_t const position, std::byte const value) {
   bytes stream;
@@ -246,12 +322,16 @@ void DamagedStream(std::vector<bytes> const& before, bytes const& damaged, std::
 
 // ---- Input domains ----
 
-// A run of non-zero bytes followed by some zeros.
+/// \brief A run of non-zero bytes followed by some zeros.
 struct run {
-  std::size_t length;
-  std::size_t zeros;
+  std::size_t length;  ///< The number of non-zero bytes
+  std::size_t zeros;   ///< The number of zeros
 };
 
+/// \brief Converts runs to the bytes that they describe.
+///
+/// \param runs  The runs to be converted.
+/// \returns The contents of each run in order.
 bytes expand(std::vector<run> const& runs) {
   bytes result;
   for (auto const& [length, zeros] : runs) {
@@ -263,7 +343,9 @@ bytes expand(std::vector<run> const& runs) {
   return result;
 }
 
-// Runs of any length up to a few blocks, but often within a byte or two of a whole number of blocks.
+/// \brief Runs of any length up to a few blocks, but often within a byte or two of a whole number of blocks.
+///
+/// \returns A domain of bytes.
 auto Runs() {
   auto const length = fuzztest::OneOf(fuzztest::InRange<std::size_t>(0, 600), fuzztest::InRange<std::size_t>(252, 256),
                                       fuzztest::InRange<std::size_t>(506, 510));
@@ -271,16 +353,25 @@ auto Runs() {
   return fuzztest::Map(expand, fuzztest::VectorOf(fuzztest::StructOf<run>(length, zeros)).WithMaxSize(10));
 }
 
+/// \brief Data of any kind, including values and lengths that are significant to the codec.
+///
+/// \returns A domain of bytes.
 auto Bytes() {
   return fuzztest::OneOf(
       fuzztest::Arbitrary<bytes>(),
       fuzztest::VectorOf(fuzztest::ElementOf({zero, std::byte{1}, std::byte{0xFE}, std::byte{0xFF}})), Runs());
 }
 
+/// \brief As Bytes(), but never empty.
+///
+/// \returns A domain of bytes.
 auto NonEmptyBytes() {
   return fuzztest::Filter([](bytes const& b) { return !b.empty(); }, Bytes());
 }
 
+/// \brief The data for up to four frames.
+///
+/// \returns A domain of vectors of bytes.
 auto Frames() {
   return fuzztest::VectorOf(Bytes()).WithMaxSize(4);
 }
@@ -302,7 +393,10 @@ FUZZ_TEST(Fuzz, DamagedStream)
 
 // ---- Exhaustive tests of fixed sets of inputs ----
 
-// Checks every property of a single input. 'missing' is how much too small the short outputs and the cut frame are.
+/// \brief Checks every property of a single input.
+///
+/// \param src  The data to be tested.
+/// \param missing  Selects how much too small the short outputs and the cut frame are.
 void check_all(bytes const& src, std::size_t const missing) {
   SCOPED_TRACE("input: " + testing::PrintToString(src));
   RoundTrip(src);
