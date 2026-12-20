@@ -1,4 +1,4 @@
-/// \file main.cpp
+/// \file cobs-test.cpp
 /// \brief Unit tests for the COBS codec.
 
 // DUT

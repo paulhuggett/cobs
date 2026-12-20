@@ -6,7 +6,7 @@
 PROJECT_NAME           = cobs
 PROJECT_BRIEF          = "A Consistent Overhead Byte Stuffing (COBS) encoder and decoder"
 
-INPUT                  = README.md cobs.hpp main.cpp fuzz.cpp
+INPUT                  = README.md cobs.hpp cobs-test.cpp fuzz.cpp
 USE_MDFILE_AS_MAINPAGE = README.md
 
 EXTRACT_ANON_NSPACES   = NO

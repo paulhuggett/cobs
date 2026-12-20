@@ -27,7 +27,7 @@
 
 namespace cobs {
 
-void PrintTo(decode_status status, std::ostream* os);  // Defined in main.cpp
+void PrintTo(decode_status status, std::ostream* os);  // Defined in cobs-test.cpp
 
 }  // end namespace cobs
 

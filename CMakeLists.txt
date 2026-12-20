@@ -62,7 +62,7 @@ enable_testing()
 include(GoogleTest)
 
 add_executable(cobs-test)
-target_sources(cobs-test PRIVATE main.cpp)
+target_sources(cobs-test PRIVATE cobs-test.cpp)
 target_compile_features(cobs-test PRIVATE cxx_std_23)
 target_link_libraries(cobs-test PRIVATE cobs GTest::gmock)
 if(COBS_FUZZTEST)
