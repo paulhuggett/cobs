@@ -320,6 +320,47 @@ void DamagedStream(std::vector<bytes> const& before, bytes const& damaged, std::
   }
 }
 
+/// \brief Decoding a stream in pieces gives the same results as decoding each whole frame.
+///
+/// \param stream  The stream to be decoded. Any bytes are allowed: the frames may be malformed or cut short.
+/// \param in_sizes  The size of each piece of input. Used in rotation. Must not be empty.
+/// \param out_sizes  The size of each output. Used in rotation. Must not be empty or contain zero.
+void DecodeInPieces(bytes const& stream, std::vector<std::size_t> const& in_sizes,
+                    std::vector<std::size_t> const& out_sizes) {
+  cobs::decoder decoder;
+  std::size_t pos = 0;  // The start of the next piece
+  std::size_t in_count = 0;
+  std::size_t out_count = 0;
+  while (pos < stream.size()) {
+    auto const expected =
+        decode(bytes(std::begin(stream) + static_cast<std::ptrdiff_t>(pos), std::end(stream)), stream.size());
+    auto const start = pos;
+    bytes output;
+    auto status = no_delimiter;
+    do {
+      auto const remaining = stream.size() - pos;
+      // A piece may be empty, but only if the next isn't
+      auto const wanted = in_sizes[in_count % in_sizes.size()] + in_count % 2U;
+      ++in_count;
+      auto const in_begin = std::begin(stream) + static_cast<std::ptrdiff_t>(pos);
+      bytes const in(in_begin, in_begin + static_cast<std::ptrdiff_t>(std::min(wanted, remaining)));
+      bytes out(out_sizes[out_count++ % out_sizes.size()]);
+      auto const result = decoder.decode(in, out);
+      output.insert(std::end(output), std::begin(out), result.out);
+      pos += static_cast<std::size_t>(result.in - std::begin(in));
+      status = result.status;
+      if (status == no_delimiter || status == incomplete) {
+        ASSERT_EQ(result.in, std::end(in));
+      } else if (status == output_full) {
+        ASSERT_EQ(result.out, std::end(out));
+      }
+    } while (status != complete && status != malformed && pos < stream.size());
+    EXPECT_EQ(status, expected.status);
+    EXPECT_EQ(output, expected.output);
+    ASSERT_EQ(pos - start, expected.consumed);
+  }
+}
+
 // ---- Input domains ----
 
 /// \brief A run of non-zero bytes followed by some zeros.
@@ -386,6 +427,9 @@ FUZZ_TEST(Fuzz, DecodeCutFrame).WithDomains(Bytes(), fuzztest::Arbitrary<std::si
 FUZZ_TEST(Fuzz, DecodeInPlace).WithDomains(Bytes());
 FUZZ_TEST(Fuzz, WeakIterators).WithDomains(Bytes());
 FUZZ_TEST(Fuzz, Stream).WithDomains(Frames());
+FUZZ_TEST(Fuzz, DecodeInPieces)
+    .WithDomains(Bytes(), fuzztest::VectorOf(fuzztest::InRange<std::size_t>(0, 300)).WithMinSize(1).WithMaxSize(8),
+                 fuzztest::VectorOf(fuzztest::InRange<std::size_t>(1, 300)).WithMinSize(1).WithMaxSize(8));
 FUZZ_TEST(Fuzz, DamagedStream)
     .WithDomains(Frames(), Bytes(), Frames(), fuzztest::ElementOf({damage::replace, damage::remove, damage::insert}),
                  fuzztest::Arbitrary<std::size_t>(),
@@ -425,6 +469,8 @@ TEST(Exhaustive, ShortSequences) {
         rest /= std::size(values);
       }
       check_all(src, n);
+      DecodeInPieces(src, {1}, {1});
+      DecodeInPieces(src, {0, 2}, {1, 3});
       ASSERT_FALSE(HasFailure());  // Stop at the first input that fails
     }
   }

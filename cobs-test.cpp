@@ -386,6 +386,113 @@ TEST(DecodeCutFrame, WholeFrame) {
   EXPECT_EQ(actual.consumed, 6);
 }
 
+// ---- Decoding in pieces ----
+
+/// \brief Passes each chunk in turn to a decoder. Each must be consumed in full.
+///
+/// \param decoder  The decoder.
+/// \param chunks  The pieces of the input.
+/// \returns The status from the last chunk, all of the decoded data, and the total amount of input consumed.
+decoded decode_chunks(cobs::decoder& decoder, std::vector<bytes> const& chunks) {
+  decoded result{.status = no_delimiter, .output = {}, .consumed = 0};
+  for (auto const& chunk : chunks) {
+    guarded_output out{chunk.size(), 1};
+    auto const [in, end, status] = decoder.decode(chunk, out.span());
+    EXPECT_EQ(in, std::end(chunk));
+    result.status = status;
+    result.output = concat(result.output, out.written(end));
+    result.consumed += std::distance(std::begin(chunk), in);
+  }
+  return result;
+}
+
+TEST_P(Example, DecodeSplitAtEachPosition) {
+  auto const& [name, plain, encoded] = GetParam();
+  auto const frame = concat(encoded, bytes{0x00_b});
+  cobs::decoder decoder;
+  for (auto pos = std::begin(frame); pos != std::end(frame); ++pos) {
+    auto const actual = decode_chunks(decoder, {bytes(std::begin(frame), pos), bytes(pos, std::end(frame))});
+    EXPECT_EQ(actual.status, complete);
+    EXPECT_EQ(actual.output, plain);
+    EXPECT_EQ(actual.consumed, std::ssize(frame));
+  }
+}
+
+// Each output is a single byte, so it fills before every data byte and every encoded zero.
+TEST_P(Example, DecodeToOneByteOutputs) {
+  auto const& [name, plain, encoded] = GetParam();
+  auto const frame = concat(encoded, bytes{0x00_b});
+  cobs::decoder decoder;
+  bytes output;
+  auto pos = std::begin(frame);
+  auto status = output_full;
+  while (status == output_full) {
+    guarded_output out{1, 1};
+    auto const result = decoder.decode(pos, std::end(frame), std::begin(out.span()), std::end(out.span()));
+    auto const written = out.written(result.out);
+    ASSERT_FALSE(result.status == output_full && written.empty()) << "no progress was made";
+    output = concat(output, written);
+    pos = result.in;
+    status = result.status;
+  }
+  EXPECT_EQ(status, complete);
+  EXPECT_EQ(output, plain);
+  EXPECT_EQ(pos, std::end(frame));
+}
+
+TEST(Decoder, StatusAfterEachByte) {
+  cobs::decoder decoder;
+  EXPECT_EQ(decode_chunks(decoder, {{}}).status, no_delimiter);
+  EXPECT_EQ(decode_chunks(decoder, {{0x03_b}}).status, incomplete);
+  EXPECT_EQ(decode_chunks(decoder, {{0x11_b}}).status, incomplete);
+  EXPECT_EQ(decode_chunks(decoder, {{}}).status, incomplete);
+  EXPECT_EQ(decode_chunks(decoder, {{0x22_b}}).status, no_delimiter);
+  EXPECT_EQ(decode_chunks(decoder, {{0x02_b}}).status, incomplete);
+  EXPECT_EQ(decode_chunks(decoder, {{0x33_b}}).status, no_delimiter);
+  EXPECT_EQ(decode_chunks(decoder, {{0x00_b}}).status, complete);
+}
+
+// If the zero owed after the first frame's block were not forgotten, it would start the second frame.
+TEST(Decoder, StartsNewFrameAfterComplete) {
+  cobs::decoder decoder;
+  EXPECT_EQ(decode_chunks(decoder, {{0x02_b, 0x11_b}, {0x00_b}}).status, complete);
+  auto const actual = decode_chunks(decoder, {{0x02_b, 0x22_b}, {0x00_b}});
+  EXPECT_EQ(actual.status, complete);
+  EXPECT_EQ(actual.output, bytes{0x22_b});
+}
+
+TEST(Decoder, StartsNewFrameAfterMalformed) {
+  cobs::decoder decoder;
+  EXPECT_EQ(decode_chunks(decoder, {{0x05_b, 0x11_b}, {0x00_b}}).status, malformed);
+  auto const actual = decode_chunks(decoder, {{0x02_b, 0x22_b}, {0x00_b}});
+  EXPECT_EQ(actual.status, complete);
+  EXPECT_EQ(actual.output, bytes{0x22_b});
+}
+
+TEST(Decoder, ResetAbandonsFrame) {
+  for (auto const& start : {bytes{0x05_b, 0x11_b}, bytes{0x02_b, 0x11_b}}) {  // Inside a block; between blocks
+    cobs::decoder decoder;
+    decode_chunks(decoder, {start});
+    decoder.reset();
+    auto const actual = decode_chunks(decoder, {{0x02_b, 0x22_b, 0x00_b}});
+    EXPECT_EQ(actual.status, complete);
+    EXPECT_EQ(actual.output, bytes{0x22_b});
+  }
+}
+
+TEST(Decoder, ConstantExpression) {
+  static_assert([] {
+    std::byte const first[] = {0x02_b, 0x11_b};
+    std::byte const second[] = {0x02_b, 0x22_b, 0x00_b};
+    std::byte out[3] = {};
+    cobs::decoder decoder;
+    auto const r1 = decoder.decode(first, out);
+    auto const r2 = decoder.decode(std::begin(second), std::end(second), r1.out, std::end(out));
+    return r1.status == no_delimiter && r2.status == complete && r2.out == std::end(out) && out[0] == 0x11_b &&
+           out[1] == 0x00_b && out[2] == 0x22_b;
+  }());
+}
+
 // ---- The maximum encoded size ----
 
 TEST(RequiredSize, NoInputNeedsOneCodeByte) {

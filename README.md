@@ -84,6 +84,38 @@ void decode_stream(std::span<std::byte const> stream,
 }
 ```
 
+### Decode data as it arrives
+
+`cobs::decode()` needs a whole frame. If yours arrive in pieces, `cobs::decoder` remembers its position within the frame
+from one call to the next. It can also resume after `output_full`, so a frame can be larger than the output.
+
+```cpp
+class receiver {
+public:
+  // Call with each piece of input. It may hold part of a frame, or several frames.
+  void receive(std::span<std::byte const> input) {
+    while (!input.empty()) {
+      std::array<std::byte, 64> output;
+      auto const [in, out, status] = decoder_.decode(input, output);
+      frame_.insert(frame_.end(), output.begin(), out);
+      if (status == cobs::decode_status::complete) {
+        handle(frame_);
+      }
+      if (status == cobs::decode_status::complete || status == cobs::decode_status::malformed) {
+        frame_.clear();  // The decoder is ready for the next frame
+      }
+      input = {in, input.end()};
+    }
+  }
+
+private:
+  cobs::decoder decoder_;
+  std::vector<std::byte> frame_;
+};
+```
+
+Call `reset()` to abandon a frame, for example after a timeout. The next input must then be the start of a frame.
+
 ### Decoder status
 
 | Status         | Meaning                                                              |
@@ -93,6 +125,9 @@ void decode_stream(std::span<std::byte const> stream,
 | `incomplete`   | The input ended inside a block: the frame was cut short              |
 | `output_full`  | The output was too small for the decoded frame                       |
 | `malformed`    | A zero was found inside a block: the frame is corrupt                |
+
+A `cobs::decoder` can continue after `no_delimiter`, `incomplete`, or `output_full`: call it again with more input or a
+new output.
 
 COBS finds the boundaries between frames but doesn't detect every error within them. Add a checksum to your data if you
 need that.

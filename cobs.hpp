@@ -106,6 +106,8 @@ encode(In&& in, Out&& out) {
 }
 
 /// \brief The outcome of decoding a frame.
+///
+/// The decoder class can resume after 'no_delimiter', 'incomplete', and 'output_full'.
 enum class decode_status {
   complete,      ///< A whole frame and its delimiter were decoded
   no_delimiter,  ///< The input ended between blocks: the frame may have been cut short
@@ -124,11 +126,114 @@ template <typename I, typename O> struct decode_result {
   decode_status status;  ///< The outcome
 };
 
+/// \brief A COBS decoder that can stop and resume at any point in a frame.
+///
+/// Use this if a frame can arrive in pieces, or if its data won't fit in a single
+/// output. If the whole frame is available, then the decode() function is simpler.
+///
+/// A decoder starts at the beginning of a frame, and returns there once it has
+/// reported 'complete' or 'malformed'. A single instance can therefore decode a
+/// stream of frames.
+class decoder {
+public:
+  /// \brief Decodes until the end of the frame, the input, or the output.
+  ///
+  /// \tparam I  An input iterator whose values are convertible to std::byte.
+  /// \tparam S  A sentinel for \p I.
+  /// \tparam O  An output iterator to which std::byte can be written.
+  /// \tparam OutS  A sentinel for \p O.
+  /// \param first  The start of the input.
+  /// \param last  The end of the input.
+  /// \param d_first  The start of the output.
+  /// \param d_last  The end of the output.
+  /// \returns 'out' is the end of the data written by this call and 'in' depends on
+  /// the status:
+  ///   - complete, malformed: just past the delimiter; the start of the next frame.
+  ///   - no_delimiter, incomplete: the end of the input. Call again with the input
+  ///     that follows.
+  ///   - output_full: the first byte that was not decoded. Call again with the input
+  ///     from here and more output space.
+  template <std::input_iterator I, std::sentinel_for<I> S, std::output_iterator<std::byte> O, std::sentinel_for<O> OutS>
+    requires std::convertible_to<std::iter_reference_t<I>, std::byte>
+  constexpr decode_result<I, O> decode(I first, S last, O d_first, OutS d_last) {
+    auto const finish = [&first, &d_first](decode_status const status) {
+      return decode_result<I, O>{std::move(first), std::move(d_first), status};
+    };
+    using enum decode_status;
+    for (;;) {
+      // Copy the rest of the block's data bytes
+      for (; remaining_ > 0U; --remaining_) {
+        if (first == last) {
+          return finish(incomplete);
+        }
+        std::byte const byte = *first;
+        if (byte == std::byte{0}) {
+          ++first;  // Unexpected delimiter
+          this->reset();
+          return finish(malformed);
+        }
+        if (d_first == d_last) {
+          return finish(output_full);
+        }
+        *d_first = byte;
+        ++d_first;
+        ++first;
+      }
+      if (first == last) {
+        return finish(no_delimiter);
+      }
+      std::byte const code = *first;  // Fetch next code
+      if (code == std::byte{0}) {
+        ++first;  // Delimiter found
+        this->reset();
+        return finish(complete);
+      }
+      if (pending_zero_) {
+        if (d_first == d_last) {
+          return finish(output_full);
+        }
+        *d_first = std::byte{0};  // Encoded zero
+        ++d_first;
+      }
+      ++first;
+      remaining_ = std::to_integer<unsigned>(code) - 1U;
+      pending_zero_ = code != std::byte{0xFF};
+    }
+  }
+
+  /// \brief Decodes until the end of the frame, the input range, or the output range.
+  ///
+  /// \tparam In  An input range whose values are convertible to std::byte.
+  /// \tparam Out  An output range to which std::byte can be written.
+  /// \param in  The input.
+  /// \param out  The output.
+  /// \returns As for the iterator overload of decode().
+  template <std::ranges::input_range In, typename Out>
+    requires std::ranges::output_range<Out, std::byte> &&
+             std::convertible_to<std::ranges::range_reference_t<In>, std::byte>
+  constexpr decode_result<std::ranges::borrowed_iterator_t<In>, std::ranges::borrowed_iterator_t<Out>> decode(
+      In&& in, Out&& out) {
+    auto result =
+        this->decode(std::ranges::begin(in), std::ranges::end(in), std::ranges::begin(out), std::ranges::end(out));
+    return {std::move(result.in), std::move(result.out), result.status};
+  }
+
+  /// \brief Abandons the current frame. The next input must be the start of a frame.
+  constexpr void reset() noexcept {
+    remaining_ = 0U;
+    pending_zero_ = false;
+  }
+
+private:
+  unsigned remaining_ = 0U;    ///< The number of data bytes still to come in the current block
+  bool pending_zero_ = false;  ///< Is there a zero between the current block and the next?
+};
+
 /// \brief Decodes a single COBS frame.
 ///
 /// The frame ends at a zero delimiter. If the input ends between blocks before a
 /// delimiter is found, the result is 'no_delimiter'. A delimiter with nothing before
-/// it yields 'complete' and no output.
+/// it yields 'complete' and no output. To decode a frame in pieces, use the decoder class.
 ///
 /// \tparam I  An input iterator whose values are convertible to std::byte.
 /// \tparam S  A sentinel for \p I.
@@ -147,45 +252,7 @@ template <typename I, typename O> struct decode_result {
 template <std::input_iterator I, std::sentinel_for<I> S, std::output_iterator<std::byte> O, std::sentinel_for<O> OutS>
   requires std::convertible_to<std::iter_reference_t<I>, std::byte>
 constexpr decode_result<I, O> decode(I first, S last, O d_first, OutS d_last) {
-  auto const finish = [&first, &d_first](decode_status const status) {
-    return decode_result<I, O>{std::move(first), std::move(d_first), status};
-  };
-  using enum decode_status;
-  auto pending_zero = false;  // Is there a zero between the last block and the next?
-  while (first != last) {
-    std::byte const code = *first;  // Fetch next code
-    if (code == std::byte{0}) {
-      ++first;  // Delimiter found
-      return finish(complete);
-    }
-    if (pending_zero) {
-      if (d_first == d_last) {
-        return finish(output_full);
-      }
-      *d_first = std::byte{0};  // Encoded zero
-      ++d_first;
-    }
-    ++first;
-    // Copy the block's data bytes
-    for (auto remaining = std::to_integer<unsigned>(code) - 1U; remaining > 0U; --remaining) {
-      if (first == last) {
-        return finish(incomplete);
-      }
-      std::byte const byte = *first;
-      if (byte == std::byte{0}) {
-        ++first;  // Unexpected delimiter
-        return finish(malformed);
-      }
-      if (d_first == d_last) {
-        return finish(output_full);
-      }
-      *d_first = byte;
-      ++d_first;
-      ++first;
-    }
-    pending_zero = code != std::byte{0xFF};
-  }
-  return finish(no_delimiter);
+  return decoder{}.decode(std::move(first), std::move(last), std::move(d_first), std::move(d_last));
 }
 
 /// \brief Decodes a single COBS frame from the input range.
